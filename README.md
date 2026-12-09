@@ -104,9 +104,6 @@ cluster and AWS account already uses them, remove it first or use another cluste
 ## Step by step
 
 ```bash
-# 0. Your repository
-git init && git add -A && git commit -m "servicedesk: initial import" && git branch -M main
-git remote add origin https://github.com/<your-account>/rosa-servicedesk-itsm.git && git push -u origin main
 
 # 1. Configuration (files ignored by Git)
 cp config/common.env.example config/common.env      # region, cluster, repository, support hours, e-mails
