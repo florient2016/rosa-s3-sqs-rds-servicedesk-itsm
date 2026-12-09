@@ -33,6 +33,12 @@ no manifest.
      In uat/prod, was the image actually copied by `60-promote.sh`?
    - `CrashLoopBackOff`: `oc -n <env>-app logs <pod> --previous`. Is a variable missing from the ConfigMap?
      Does the `servicedesk-session` Secret exist (`oc -n <env>-app get secret servicedesk-session`)? If not, run `40-gitops.sh <env>` again.
+   - Migration Job in `ImagePullBackOff` on `<env>/servicedesk:none`, no Deployment at all: the overlay still has the
+     placeholder tag, no image was ever built or promoted. Argo CD waits on the Job and never creates the pods.
+     dev: `oc -n dev-cicd get pipelinerun`, then `./scripts/40-gitops.sh dev` (it starts or waits for the first build,
+     then stops the stuck sync and deploys the new tag). uat/prod: `./scripts/60-promote.sh`, then `./scripts/40-gitops.sh <env>`.
+     By hand: once the tag is in Git, `oc -n openshift-gitops patch application <env>-app --type merge -p '{"status":{"operationState":{"phase":"Terminating"}}}'`,
+     `oc -n <env>-app delete job servicedesk-db-migrate`, then `./scripts/65-sync.sh <env> app`.
    - Pods never created after a sync: the **migration Job** failed and Argo CD stopped before the Deployments
      (`oc -n <env>-app logs job/servicedesk-db-migrate`). The old version keeps running: that is on purpose.
    - `Pending`: no more room on the nodes (`oc describe pod`, Events section).

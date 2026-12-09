@@ -14,14 +14,33 @@ curl_opts=(-sS --max-time 30)
 # Let's Encrypt "staging" certificates are not trusted by curl.
 [[ -z "${APP_HOSTNAME}" || "${ACME_ENV}" != "production" ]] && curl_opts+=(-k)
 
+# No image yet: nothing to verify (and Argo CD would wait on the migration Job).
+tag="$(overlay_tag "${ENVIRONMENT}")"
+if [[ -z "${tag}" || "${tag}" == "none" ]]; then
+  case "${ENVIRONMENT}" in
+    dev) die "no image tag in deploy/app/overlays/dev (\"none\"): the first pipeline run has not succeeded yet.
+       oc -n ${CICD_NS} get pipelinerun; then ./scripts/40-gitops.sh dev (it starts or waits for the first build)" ;;
+    *)   die "no image tag in deploy/app/overlays/${ENVIRONMENT} (\"none\"): ./scripts/60-promote.sh first, then ./scripts/40-gitops.sh ${ENVIRONMENT}" ;;
+  esac
+fi
+oc -n openshift-gitops get application "${ENVIRONMENT}-app" >/dev/null 2>&1 \
+  || die "Argo CD application ${ENVIRONMENT}-app missing: ./scripts/40-gitops.sh ${ENVIRONMENT}"
+
 for a in app monitoring; do
   st="$(oc -n openshift-gitops get application "${ENVIRONMENT}-${a}" -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null || echo missing)"
   [[ "${st}" == "Synced/Healthy" ]] && ok "Argo CD ${ENVIRONMENT}-${a}: ${st}" || warn "Argo CD ${ENVIRONMENT}-${a}: ${st}"
 done
 job="$(oc -n "${APP_NS}" get job servicedesk-db-migrate -o jsonpath='{.status.succeeded}' 2>/dev/null || true)"
-[[ "${job}" == "1" ]] && ok "migration Job succeeded" || warn "migration Job not succeeded: oc -n ${APP_NS} logs job/servicedesk-db-migrate"
+if [[ "${job}" == "1" ]]; then
+  ok "migration Job succeeded"
+else
+  waiting="$(oc -n "${APP_NS}" get pods -l component=migrate -o jsonpath='{range .items[*]}{.spec.containers[0].image}{" "}{.status.containerStatuses[0].state.waiting.reason}{"\n"}{end}' 2>/dev/null | tail -1 || true)"
+  warn "migration Job not succeeded${waiting:+ (${waiting})}: oc -n ${APP_NS} logs job/servicedesk-db-migrate"
+  [[ "${waiting}" == *ImagePull* ]] && warn "the image is not in ECR: aws ecr list-images --repository-name ${ENVIRONMENT}/${APP_NAME}"
+fi
 
-img="$(oc -n "${APP_NS}" get deploy servicedesk-web -o jsonpath='{.spec.template.spec.containers[?(@.name=="web")].image}')"
+img="$(oc -n "${APP_NS}" get deploy servicedesk-web -o jsonpath='{.spec.template.spec.containers[?(@.name=="web")].image}' 2>/dev/null)" \
+  || die "deployment servicedesk-web not created yet: Argo CD creates it only after the migration Job has succeeded (see above)"
 ok "image deployed: ${img##*/} (Git says $(overlay_tag "${ENVIRONMENT}"))"
 oc -n "${APP_NS}" get pods -l app=servicedesk -o wide
 

@@ -12,6 +12,8 @@ apps=("${2:-app}")
 
 for a in "${apps[@]}"; do
   name="${ENVIRONMENT}-${a}"
+  oc -n openshift-gitops get application "${name}" >/dev/null 2>&1 \
+    || die "Argo CD application ${name} missing: ./scripts/40-gitops.sh ${ENVIRONMENT} (it creates ${ENVIRONMENT}-app once the overlay has an image tag)"
   log "Sync ${name} to the head of ${GIT_BRANCH}"
   oc -n openshift-gitops annotate application "${name}" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   sleep 5

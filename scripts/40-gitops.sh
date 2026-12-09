@@ -5,9 +5,15 @@
 #      labelled so that the Argo CD instance "openshift-gitops" may manage them;
 #   3. Secret of the session cookies; dev only: Secrets of the CI pipeline
 #      (GitHub token, webhook secret). Never in Git;
-#   4. creates the Argo CD AppProject "<env>" and the Applications <env>-app,
-#      <env>-monitoring (and <env>-cicd);
-#   5. dev only: starts the first pipeline run if no image was built yet.
+#   4. creates the Argo CD AppProject "<env>" and the Applications <env>-monitoring
+#      (and <env>-cicd);
+#   5. dev only: if no image was built yet, starts the first pipeline run and
+#      waits for it (FIRST_BUILD_TIMEOUT minutes, default 30);
+#   6. creates the Application <env>-app, ONLY once the overlay has a real image
+#      tag. With the placeholder tag "none" the migration Job could not pull its
+#      image and Argo CD would stay blocked before the Deployments.
+#      uat / prod get their tag from 60-promote.sh: run it, then this script again.
+# The script is idempotent: run it again after any failure.
 # Usage: 40-gitops.sh <dev|uat|prod>
 source "$(dirname "$0")/lib.sh"
 require oc git jq
@@ -16,8 +22,14 @@ check_oc_cluster
 oc get crd applications.argoproj.io >/dev/null 2>&1 || die "OpenShift GitOps missing: run scripts/05-platform.sh first"
 
 # ---------------------------------------------------------------- 1. overlays in Git
-"${REPO_ROOT}/scripts/render-overlays.sh" "${ENVIRONMENT}"
 cd "${REPO_ROOT}"
+# The pipeline (dev) and 60-promote.sh (uat, prod) push image tags: start from the
+# remote branch so that the tag is kept and the push below is a fast-forward.
+if git ls-remote --exit-code --heads origin "${GIT_BRANCH}" >/dev/null 2>&1; then
+  git pull -q --rebase --autostash origin "${GIT_BRANCH}" \
+    || die "cannot update ${GIT_BRANCH} from origin: resolve it (git status), then run this script again"
+fi
+"${REPO_ROOT}/scripts/render-overlays.sh" "${ENVIRONMENT}"
 git add "deploy/app/overlays/${ENVIRONMENT}" "deploy/monitoring/overlays/${ENVIRONMENT}"
 [[ -d "deploy/cicd/overlays/${ENVIRONMENT}" ]] && git add "deploy/cicd/overlays/${ENVIRONMENT}"
 if ! git diff --cached --quiet; then
@@ -94,6 +106,10 @@ metadata:
   name: ${ENVIRONMENT}-$1
   namespace: openshift-gitops
   labels: { environment: ${ENVIRONMENT}, app.kubernetes.io/part-of: ${APP_NAME} }
+  annotations:
+    # Diff computed by the API server: the defaults added by admission webhooks
+    # (Tekton, OpenShift) are not reported as OutOfSync.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
   finalizers: [resources-finalizer.argocd.argoproj.io]   # deleting the Application deletes what it deployed
 spec:
   project: ${ENVIRONMENT}
@@ -128,20 +144,23 @@ $(for ns in "${namespaces[@]}"; do echo "    - { server: https://kubernetes.defa
   clusterResourceWhitelist: []          # nothing cluster-wide: the platform is installed by 05-platform.sh
   namespaceResourceWhitelist: [{ group: "*", kind: "*" }]
 PROJECT
-  app app "deploy/app/overlays/${ENVIRONMENT}" "${APP_NS}"
   app monitoring "deploy/monitoring/overlays/${ENVIRONMENT}" "${MON_NS}"
   [[ "${CI_ENABLED}" == "true" ]] && app cicd "deploy/cicd/overlays/${ENVIRONMENT}" "${CICD_NS}"
 } > "${GEN_DIR}/argocd.yaml"
 oc apply -f "${GEN_DIR}/argocd.yaml"
-ok "Argo CD project ${ENVIRONMENT} and applications created (sync: $( [[ "${ARGOCD_AUTO_SYNC}" == true ]] && echo automatic || echo manual, see 65-sync.sh))"
+ok "Argo CD project ${ENVIRONMENT} and applications ${ENVIRONMENT}-monitoring$( [[ "${CI_ENABLED}" == true ]] && echo " and ${ENVIRONMENT}-cicd") applied"
 
 # ---------------------------------------------------------------- 5. first build (dev)
+tag="$(overlay_tag "${ENVIRONMENT}")"
 if [[ "${CI_ENABLED}" == "true" ]]; then
   log "Waiting for the pipeline objects (Argo CD sync of ${ENVIRONMENT}-cicd)"
   for _ in $(seq 1 30); do
-    oc -n "${CICD_NS}" get pipeline servicedesk-ci >/dev/null 2>&1 && break
+    oc -n "${CICD_NS}" get pipeline servicedesk-ci >/dev/null 2>&1 \
+      && oc -n "${CICD_NS}" get route servicedesk-github-webhook >/dev/null 2>&1 && break
     sleep 10
   done
+  oc -n "${CICD_NS}" get pipeline servicedesk-ci >/dev/null 2>&1 \
+    || die "pipeline servicedesk-ci not in ${CICD_NS} after 5 minutes: look at the Argo CD application ${ENVIRONMENT}-cicd, then run this script again"
   hook="https://$(oc -n "${CICD_NS}" get route servicedesk-github-webhook -o jsonpath='{.spec.host}')"
   cat <<HOOK
 
@@ -152,11 +171,14 @@ if [[ "${CI_ENABLED}" == "true" ]]; then
     Events       : Just the push event
 
 HOOK
-  if [[ "$(overlay_tag "${ENVIRONMENT}")" == "none" ]] && ! ${pushed}; then
-    warn "first build not started: push first, then re-run this script (or push any commit)"
-  elif [[ "$(overlay_tag "${ENVIRONMENT}")" == "none" ]]; then
-    log "No image yet: starting the first pipeline run on ${GIT_BRANCH}"
-    oc -n "${CICD_NS}" create -f - <<RUN
+  if [[ "${tag}" == "none" ]]; then
+    ${pushed} || die "no image yet and ${GIT_BRANCH} is not pushed: push it, then run this script again"
+    # Reuse a run that is still going (script run twice), otherwise start one.
+    run="$(oc -n "${CICD_NS}" get pipelinerun -l tekton.dev/pipeline=servicedesk-ci -o json \
+      | jq -r '[.items[] | select(.status.completionTime == null)] | sort_by(.metadata.creationTimestamp) | last | .metadata.name // empty')"
+    if [[ -z "${run}" ]]; then
+      log "No image yet: starting the first pipeline run on ${GIT_BRANCH}"
+      run="$(oc -n "${CICD_NS}" create -o jsonpath='{.metadata.name}' -f - <<RUN
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -176,8 +198,56 @@ spec:
       volumeClaimTemplate:
         spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 2Gi } } }
 RUN
-    ok "follow it in the console (Pipelines > ${CICD_NS}) or: tkn -n ${CICD_NS} pipelinerun logs -f --last"
+)"
+    fi
+    timeout_min="${FIRST_BUILD_TIMEOUT:-30}"
+    log "Waiting for ${run} (tests, build, ECR scan, tag in Git; up to ${timeout_min} min)"
+    log "follow it in the console (Pipelines > ${CICD_NS}) or: tkn -n ${CICD_NS} pipelinerun logs -f ${run}"
+    status=""
+    for i in $(seq 1 $((timeout_min * 3))); do
+      status="$(oc -n "${CICD_NS}" get pipelinerun "${run}" -o jsonpath='{.status.conditions[?(@.type=="Succeeded")].status}')"
+      [[ "${status}" == "True" || "${status}" == "False" ]] && break
+      [[ $((i % 9)) -eq 0 ]] && log "still running: $(oc -n "${CICD_NS}" get taskrun -l tekton.dev/pipelineRun="${run}" --no-headers 2>/dev/null | awk '$2=="Unknown"{print $1}' | head -1)"
+      sleep 20
+    done
+    case "${status}" in
+      True) ok "first build ${run} succeeded" ;;
+      False) die "first build ${run} failed ($(oc -n "${CICD_NS}" get pipelinerun "${run}" -o jsonpath='{.status.conditions[0].message}')).
+       Logs: tkn -n ${CICD_NS} pipelinerun logs ${run}   (or the console). Fix, push, then run this script again." ;;
+      *) die "first build ${run} still running after ${timeout_min} min: run this script again once it has succeeded" ;;
+    esac
+    git pull -q --rebase --autostash origin "${GIT_BRANCH}" || die "cannot pull the tag commit of the pipeline"
+    tag="$(overlay_tag "${ENVIRONMENT}")"
+    [[ "${tag}" != "none" ]] || die "the pipeline succeeded but deploy/app/overlays/${ENVIRONMENT} still says \"none\":
+       look at the update-gitops step (tkn -n ${CICD_NS} pipelinerun logs ${run} -t update-gitops): token without write access?"
   fi
+fi
+
+# ---------------------------------------------------------------- 6. the application
+if [[ -z "${tag}" || "${tag}" == "none" ]]; then
+  warn "${ENVIRONMENT}-app NOT created: no image tag in deploy/app/overlays/${ENVIRONMENT} yet"
+  case "${ENVIRONMENT}" in
+    uat)  warn "next: ./scripts/60-promote.sh dev uat, then ./scripts/40-gitops.sh uat again" ;;
+    prod) warn "next: ./scripts/60-promote.sh uat prod, merge the pull request, then ./scripts/40-gitops.sh prod again" ;;
+    *)    warn "next: build an image (CI_ENABLED=true in config/${ENVIRONMENT}.env), then run this script again" ;;
+  esac
+else
+  app app "deploy/app/overlays/${ENVIRONMENT}" "${APP_NS}" > "${GEN_DIR}/argocd-app.yaml"
+  oc apply -f "${GEN_DIR}/argocd-app.yaml"
+  # Repair an environment created by an older version of this script with the
+  # placeholder tag: its sync waits forever on a migration Job that cannot pull "...:none".
+  job_image="$(oc -n "${APP_NS}" get job servicedesk-db-migrate -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+  if [[ "${job_image}" == *":none" ]]; then
+    warn "stuck sync on the placeholder image ${job_image##*/}: stopping it and syncing ${tag}"
+    if [[ "$(oc -n openshift-gitops get application "${ENVIRONMENT}-app" -o jsonpath='{.status.operationState.phase}')" == "Running" ]]; then
+      oc -n openshift-gitops patch application "${ENVIRONMENT}-app" --type merge \
+        -p '{"status":{"operationState":{"phase":"Terminating"}}}' >/dev/null || true
+      sleep 10
+    fi
+    oc -n "${APP_NS}" delete job servicedesk-db-migrate --ignore-not-found >/dev/null
+    oc -n openshift-gitops annotate application "${ENVIRONMENT}-app" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+  fi
+  ok "Argo CD application ${ENVIRONMENT}-app (image ${tag}, sync: $( [[ "${ARGOCD_AUTO_SYNC}" == true ]] && echo automatic || echo "manual: ./scripts/65-sync.sh ${ENVIRONMENT}"))"
 fi
 argocd_url="https://$(oc -n openshift-gitops get route openshift-gitops-server -o jsonpath='{.spec.host}')"
 ok "Argo CD: ${argocd_url}/applications?labels=environment%253D${ENVIRONMENT}"

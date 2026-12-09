@@ -73,11 +73,13 @@ if [[ "${to}" == "prod" ]]; then
 
   Production needs a review:
     1. open the pull request: https://github.com/${repo_path}/compare/${GIT_BRANCH}...${branch}?expand=1
-    2. once it is approved and merged:  ./scripts/65-sync.sh prod
+    2. once it is approved and merged:  ./scripts/40-gitops.sh prod   (first promotion only: creates prod-app)
+                                        ./scripts/65-sync.sh prod
 
 NEXT
 else
   git commit -q -m "${msg}"
   git push -q origin "HEAD:${GIT_BRANCH}"
   ok "pushed: Argo CD deploys ${tag} in ${to} within 3 minutes (./scripts/50-verify.sh ${to} to check)"
+  ok "first promotion to ${to} (no application ${to}-app yet)? run ./scripts/40-gitops.sh ${to} now"
 fi

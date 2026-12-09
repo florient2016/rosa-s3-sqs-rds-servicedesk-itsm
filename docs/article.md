@@ -640,15 +640,26 @@ OpenShift Pipelines (Tekton), the Custom Metrics Autoscaler (KEDA) and cert-mana
 ./scripts/20-infra.sh dev        # RDS, S3, SQS + DLQ, (SES), bastion: ~10 min
 ./scripts/30-cd.sh dev           # ECR dev/servicedesk, roles web / engine / notifier / pipeline
 ./scripts/35-edge.sh dev         # DNS name + cert-manager role, if BASE_DOMAIN
-./scripts/40-gitops.sh dev       # overlays in Git, namespaces, secrets, Argo CD, first build
+./scripts/40-gitops.sh dev       # overlays in Git, namespaces, secrets, Argo CD, first build, then the app
 ```
 
 `40-gitops.sh` renders the Kustomize overlay of the environment from the Terraform outputs and `config/<env>.env`, commits it,
-creates the namespaces, the Argo CD project and applications, the CI secrets (the GitHub token is asked at the keyboard, never
-written to a file) and the `servicedesk-session` Secret (cookie key and oauth-proxy secret) with `openssl rand`. Then add the
-GitHub webhook it prints, wait for the first pipeline run (tests, build with buildah, ECR scan, tag update in Git), and Argo CD
-deploys: wave -2, migration Job, then the pods. In dev, Argo CD syncs automatically (`prune` and `selfHeal`); in prod, a human
-syncs after reviewing the change.
+creates the namespaces, the Argo CD project, the CI secrets (the GitHub token is asked at the keyboard, never
+written to a file) and the `servicedesk-session` Secret (cookie key and oauth-proxy secret) with `openssl rand`.
+
+**Order matters.** A fresh overlay carries the placeholder image tag `none`: no image exists in ECR yet. If Argo CD
+synced the application at that point, the migration Job (a `Sync` hook in wave -1) would sit in `ImagePullBackOff` on
+`dev/servicedesk:none`, and Argo CD would wait on it forever without ever creating the Deployments. So the script
+creates `dev-cicd` and `dev-monitoring` first, starts the **first pipeline run** (tests, build with buildah, ECR scan, tag
+update in Git) and **waits for it** (up to 30 minutes, `FIRST_BUILD_TIMEOUT`). Only once the overlay has a real tag does it
+create `dev-app`, and Argo CD deploys: wave -2, migration Job, then the pods. If the build fails or takes longer, the
+script stops with the command to read the logs: fix, push, run it again (it is idempotent and reuses a run in progress).
+Then add the GitHub webhook it prints, so that every following push is built. In dev, Argo CD syncs automatically
+(`prune` and `selfHeal`); in prod, a human syncs after reviewing the change.
+
+The Applications are compared with `ServerSideDiff=true`: the fields that the Tekton and OpenShift admission webhooks
+add by default (`kind: Task` in a `taskRef`, for example) do not show up as a permanent *OutOfSync*. Right after the
+first sync, `dev-monitoring` may be *Degraded* for a few minutes: that is OLM installing the Grafana operator.
 
 **4. End-to-end verification.**
 
@@ -674,11 +685,16 @@ skopeo, and its tag written to the next overlay in Git). Promotion to prod goes 
 
 ```bash
 ./scripts/20-infra.sh uat && ./scripts/30-cd.sh uat && ./scripts/35-edge.sh uat && ./scripts/40-gitops.sh uat
-./scripts/60-promote.sh dev uat && ./scripts/50-verify.sh uat
+./scripts/60-promote.sh dev uat       # copies the image, writes its tag in the uat overlay
+./scripts/40-gitops.sh uat && ./scripts/50-verify.sh uat     # now creates uat-app
 ./scripts/20-infra.sh prod && ./scripts/30-cd.sh prod && ./scripts/35-edge.sh prod && ./scripts/40-gitops.sh prod
-./scripts/60-promote.sh uat prod      # pull request to approve
-./scripts/65-sync.sh prod && ./scripts/50-verify.sh prod
+./scripts/60-promote.sh uat prod      # pull request to approve and merge
+./scripts/40-gitops.sh prod && ./scripts/65-sync.sh prod && ./scripts/50-verify.sh prod
 ```
+
+The first `40-gitops.sh` of uat and prod prepares everything but the application itself: there is no tag to deploy yet,
+and it says so. After the first promotion, run it again to create `<env>-app`; later promotions only need
+`60-promote.sh` (and `65-sync.sh prod`).
 
 In uat and prod, `render-overlays.sh` adds the `openshift-auth` component: the first visit redirects to the OpenShift
 sign-in page. With `BASE_DOMAIN` set, each environment also gets a real address (`servicedesk-<env>.<domain>`) with a
