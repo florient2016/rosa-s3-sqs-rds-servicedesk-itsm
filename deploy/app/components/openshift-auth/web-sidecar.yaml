@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicedesk-web
+spec:
+  template:
+    spec:
+      containers:
+        - name: oauth-proxy
+          # Replaced by the overlay (images: OAUTH_PROXY_IMAGE of config/common.env).
+          # The pull secret of ROSA covers registry.redhat.io.
+          image: oauth-proxy
+          args:
+            - --provider=openshift
+            - --openshift-service-account=servicedesk-web
+            - --upstream=http://localhost:8080
+            - --http-address=0.0.0.0:4180
+            - --https-address=
+            - --cookie-secret-file=/etc/oauth-proxy/cookie-secret
+            - --cookie-secure=true
+            - --cookie-expire=8h0m0s
+            - --pass-user-headers=true
+            - --email-domain=*
+            - --skip-auth-regex=^/(healthz|readyz|status)$
+          ports:
+            - name: oauth-proxy
+              containerPort: 4180
+          readinessProbe:
+            httpGet: { path: /oauth/healthz, port: oauth-proxy }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /oauth/healthz, port: oauth-proxy }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: oauth-cookie
+              mountPath: /etc/oauth-proxy
+              readOnly: true
+      volumes:
+        # Created by scripts/40-gitops.sh, never stored in Git.
+        - name: oauth-cookie
+          secret:
+            secretName: servicedesk-session
+            items:
+              - { key: cookie-secret, path: cookie-secret }

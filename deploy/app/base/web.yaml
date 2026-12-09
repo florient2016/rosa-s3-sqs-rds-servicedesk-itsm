@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicedesk-web
+  labels:
+    app: servicedesk
+    component: web
+spec:
+  # No "replicas" here: the HorizontalPodAutoscaler owns the number of pods
+  # (otherwise Argo CD and the HPA would fight over it).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0          # never fewer pods than needed during a deployment
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: web
+  template:
+    metadata:
+      labels:
+        app: servicedesk
+        component: web
+      annotations:
+        kubectl.kubernetes.io/default-container: web    # "oc logs" shows the application, not the oauth-proxy
+    spec:
+      serviceAccountName: servicedesk-web
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread the pods over the availability zones, then over the nodes.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: servicedesk, component: web }
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: servicedesk, component: web }
+      containers:
+        - name: web
+          image: servicedesk      # replaced by the overlay (ECR repository + tag)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: servicedesk
+          env:
+            - name: COMPONENT
+              value: web
+            # Signs the session cookies: the same on every pod, never in Git
+            # (Secret created by scripts/40-gitops.sh).
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: servicedesk-session, key: secret-key }
+          # Readiness only checks the pod itself. A probe that checks RDS would
+          # take every pod out of the router at the same time during a database
+          # failover: the dependencies are watched by metrics and alerts instead.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              # Leave the router time to remove the pod before gunicorn stops.
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicedesk-web
+  labels:
+    app: servicedesk
+    component: web
+spec:
+  selector:
+    app: servicedesk
+    component: web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http       # the openshift-auth component points it to the oauth-proxy instead
+    - name: metrics
+      port: 8081
+      targetPort: 8080       # always the application itself: Prometheus scrapes /metrics here

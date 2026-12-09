@@ -1,0 +1,98 @@
+# SLA engine: a fixed number of replicas (2 outside dev), one per zone.
+# They share the work with SELECT ... FOR UPDATE SKIP LOCKED: if a pod or a
+# zone is lost, the other replica goes on escalating within ENGINE_INTERVAL.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicedesk-engine
+  labels:
+    app: servicedesk
+    component: engine
+spec:
+  replicas: 2                 # overlay: ENGINE_REPLICAS
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: engine
+  template:
+    metadata:
+      labels:
+        app: servicedesk
+        component: engine
+    spec:
+      serviceAccountName: servicedesk-engine
+      terminationGracePeriodSeconds: 60     # SIGTERM: the current cycle ends, then exit
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: servicedesk, component: engine }
+      containers:
+        - name: engine
+          image: servicedesk
+          imagePullPolicy: IfNotPresent
+          command: ["python", "engine.py"]
+          ports:
+            - name: metrics
+              containerPort: 9090
+          envFrom:
+            - configMapRef:
+                name: servicedesk
+          env:
+            - name: COMPONENT
+              value: engine
+            - name: HEARTBEAT_FILE
+              value: /tmp/engine-heartbeat
+          # Alive = the loop came back recently (a cycle lasts a few seconds, every ENGINE_INTERVAL).
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/engine-heartbeat') > 300)"
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicedesk-engine
+  labels:
+    app: servicedesk
+    component: engine
+spec:
+  clusterIP: None
+  selector:
+    app: servicedesk
+    component: engine
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics

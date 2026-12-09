@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}New ticket{% endblock %}
+{% block content %}
+<h1>New ticket</h1>
+<form class="card" method="post" action="/tickets">
+  <input type="hidden" name="csrf" value="{{ csrf() }}">
+  <label for="title">Summary</label>
+  <input type="text" id="title" name="title" required minlength="3" maxlength="200" placeholder="E.g. VPN unreachable since this morning">
+  <label for="description">Description</label>
+  <textarea id="description" name="description" required placeholder="What is happening? Since when? Who is affected?"></textarea>
+  <label for="category">Category</label>
+  <select id="category" name="category" class="wide">
+    {% for c in categories %}<option value="{{ c.name }}">{{ c.name }} (handled by {{ c.group_name }})</option>{% endfor %}
+  </select>
+  <div class="grid" style="grid-template-columns:1fr 1fr">
+    <div>
+      <label for="impact">Impact: who is affected?</label>
+      <select id="impact" name="impact" class="wide">
+        {% for k, v in wf.IMPACTS.items() %}<option value="{{ k }}" {{ 'selected' if k == 3 }}>{{ v }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="urgency">Urgency: how blocking is it?</label>
+      <select id="urgency" name="urgency" class="wide">
+        {% for k, v in wf.URGENCIES.items() %}<option value="{{ k }}" {{ 'selected' if k == 2 }}>{{ v }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+  <p class="muted small">The priority (P1 to P4) and the response and resolution targets are computed
+  automatically from the impact and the urgency.</p>
+  <p><button>Create ticket</button></p>
+</form>
+{% endblock %}

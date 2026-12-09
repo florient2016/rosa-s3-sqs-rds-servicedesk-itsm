@@ -1,0 +1,42 @@
+# User workload monitoring (enabled by default on ROSA) scrapes the three components.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: servicedesk-web
+spec:
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: web
+  endpoints:
+    - port: metrics           # the application port, never the oauth-proxy
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: servicedesk-engine
+spec:
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: engine
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: servicedesk-notifier
+spec:
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: notifier
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

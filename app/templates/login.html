@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<h1>Sign in (demo mode)</h1>
+<div class="card">
+  <p class="muted">Demo environment: pick a user. In uat and prod, sign-in goes through
+  OpenShift (oauth-proxy) and this choice does not exist.</p>
+  <form method="post">
+    <label for="username">User</label>
+    <select id="username" name="username" class="wide">
+      {% for u in users %}<option value="{{ u.username }}">{{ u.display_name }} ({{ u.role }})</option>{% endfor %}
+    </select>
+    <p><button>Sign in</button></p>
+  </form>
+</div>
+{% endblock %}

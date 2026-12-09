@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Service Desk{% endblock %} · {{ env }}</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --accent:#1f4e8c;
+          --ok:#12805c; --warn:#b26a00; --ko:#b42318; --crit:#7a0916; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#fff; border-bottom:1px solid var(--line); }
+  header .in { max-width:1180px; margin:0 auto; padding:12px 20px; display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+  header a { color:var(--ink); text-decoration:none; font-weight:600; }
+  header .brand { font-size:1.15rem; }
+  header .who { margin-left:auto; color:var(--muted); font-size:.9rem; display:flex; gap:10px; align-items:center; }
+  main { max-width:1180px; margin:0 auto; padding:24px 20px 64px; }
+  h1 { font-size:1.45rem; margin:0 0 16px; }
+  h2 { font-size:1.05rem; margin:0 0 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:20px; }
+  .grid { display:grid; grid-template-columns: 2fr 1fr; gap:20px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  table { width:100%; border-collapse:collapse; font-size:.92rem; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  a { color:var(--accent); }
+  input, select, textarea, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#fff; }
+  textarea { width:100%; min-height:90px; }
+  input[type=text], select.wide { width:100%; }
+  button, .btn { background:var(--accent); color:#fff; border:0; cursor:pointer; font-weight:600; text-decoration:none; padding:8px 14px; border-radius:8px; display:inline-block; }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  label { display:block; font-weight:600; margin:12px 0 4px; }
+  .muted { color:var(--muted); } .small { font-size:.85rem; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:.8rem; font-weight:600; white-space:nowrap; }
+  .P1 { background:#fde8e8; color:var(--crit); } .P2 { background:#fff1e0; color:var(--warn); }
+  .P3 { background:#e8f0fb; color:var(--accent); } .P4 { background:#eef2f6; color:var(--muted); }
+  .st { background:#eef2f6; }
+  .s-ok, .s-met { color:var(--ok); } .s-at_risk { color:var(--warn); font-weight:600; }
+  .s-breached { color:var(--ko); font-weight:700; } .s-critical { color:#fff; background:var(--crit); padding:0 6px; border-radius:6px; font-weight:700; }
+  .s-paused, .s-cancelled { color:var(--muted); }
+  .flash { padding:10px 14px; border-radius:8px; margin-bottom:16px; }
+  .flash.ok { background:#e7f6ef; color:var(--ok); } .flash.error { background:#fdecea; color:var(--ko); }
+  .kpis { display:flex; gap:16px; margin-bottom:20px; flex-wrap:wrap; }
+  .kpi { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 18px; min-width:150px; }
+  .kpi b { display:block; font-size:1.6rem; }
+  .filters { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .comment { border-left:3px solid var(--line); padding:6px 12px; margin:10px 0; white-space:pre-wrap; }
+  .comment.internal { border-color:var(--warn); background:#fffaf0; }
+  .bar { height:8px; background:#eef2f6; border-radius:4px; overflow:hidden; margin:4px 0 2px; }
+  .bar span { display:block; height:100%; background:var(--ok); }
+  .bar.at_risk span { background:var(--warn); } .bar.breached span, .bar.critical span { background:var(--ko); }
+  .env { display:inline-block; margin-left:6px; padding:1px 9px; border-radius:999px; font-size:.75rem; font-weight:700; color:#fff; vertical-align:middle; }
+  .env-dev { background:#2e7d32; } .env-uat { background:#b26a00; } .env-prod { background:#c8102e; }
+  footer { color:var(--muted); font-size:.8rem; margin-top:32px; }
+  form.inline { display:inline; }
+  dl { display:grid; grid-template-columns: max-content 1fr; gap:4px 14px; margin:0; }
+  dt { color:var(--muted); }
+</style>
+</head>
+<body>
+<header><div class="in">
+  <a class="brand" href="/tickets">Service Desk <span class="env env-{{ env }}">{{ env }}</span></a>
+  {% if user %}
+    <a href="/tickets">Tickets</a>
+    <a href="/tickets/new">New ticket</a>
+    <span class="who">{{ user.display_name }} · {{ user.role }}
+      {% if auth_mode == 'demo' %}<form class="inline" method="post" action="/logout"><button class="ghost">Switch user</button></form>{% endif %}
+    </span>
+  {% endif %}
+</div></header>
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in messages %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+  <footer>Pod {{ pod }} · version {{ version }} · environment {{ env }}</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Default address on the *.apps domain of the cluster, always available.
+# With a custom domain (components/custom-domain) an Ingress adds the public
+# name with a Let's Encrypt certificate.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: servicedesk
+  labels:
+    app: servicedesk
+  annotations:
+    haproxy.router.openshift.io/timeout: 60s      # attachments of 10 MB on a slow line
+    haproxy.router.openshift.io/balance: roundrobin
+spec:
+  to:
+    kind: Service
+    name: servicedesk-web
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

@@ -1,0 +1,50 @@
+# Database migrations, run by Argo CD at every sync, BEFORE the new pods:
+#   wave -2 : ServiceAccounts, ConfigMap
+#   wave -1 : this Job (Argo CD waits until it succeeds)
+#   wave  0 : Deployments (rolling update)
+# If the Job fails, the sync stops: the old version keeps running on the old schema.
+# migrations.py is idempotent and takes a PostgreSQL advisory lock.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: servicedesk-db-migrate
+  labels:
+    app: servicedesk
+    component: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: servicedesk
+        component: migrate
+    spec:
+      serviceAccountName: servicedesk-web      # needs the database secret, like the web front
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: servicedesk
+          command: ["python", "migrations.py"]
+          envFrom:
+            - configMapRef:
+                name: servicedesk
+          env:
+            - name: COMPONENT
+              value: migrate
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

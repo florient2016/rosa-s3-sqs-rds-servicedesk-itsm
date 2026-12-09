@@ -1,0 +1,33 @@
+# Node drains (upgrades of ROSA, node replacement) evict at most one pod at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: servicedesk-web
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: servicedesk-engine
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: engine
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: servicedesk-notifier
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: notifier

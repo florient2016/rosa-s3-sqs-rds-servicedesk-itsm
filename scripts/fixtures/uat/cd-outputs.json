@@ -1,0 +1,35 @@
+{
+  "ecr_repository_url": {
+    "value": "111122223333.dkr.ecr.eu-west-3.amazonaws.com/uat/servicedesk"
+  },
+  "ecr_repository_name": {
+    "value": "uat/servicedesk"
+  },
+  "ecr_registry": {
+    "value": "111122223333.dkr.ecr.eu-west-3.amazonaws.com"
+  },
+  "web_role_arn": {
+    "value": "arn:aws:iam::111122223333:role/uat-cd-servicedesk-web"
+  },
+  "grafana_role_arn": {
+    "value": "arn:aws:iam::111122223333:role/uat-cd-grafana-cloudwatch"
+  },
+  "pipeline_role_arn": {
+    "value": ""
+  },
+  "app_namespace": {
+    "value": "uat-app"
+  },
+  "monitoring_namespace": {
+    "value": "uat-monitoring"
+  },
+  "cicd_namespace": {
+    "value": "uat-cicd"
+  },
+  "engine_role_arn": {
+    "value": "arn:aws:iam::111122223333:role/uat-cd-servicedesk-engine"
+  },
+  "notifier_role_arn": {
+    "value": "arn:aws:iam::111122223333:role/uat-cd-servicedesk-notifier"
+  }
+}

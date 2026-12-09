@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}{{ t.ref }}{% endblock %}
+{% block content %}
+{% set staff = wf.is_staff(user.role) %}
+<h1>{{ t.ref }} · {{ t.title }} <span class="pill {{ t.priority }}">{{ t.priority }} {{ wf.PRIORITY_LABELS[t.priority] }}</span></h1>
+<div class="grid">
+<div>
+  <section class="card">
+    <h2>Description</h2>
+    <div style="white-space:pre-wrap">{{ t.description }}</div>
+    {% if t.resolution_note %}<h2 style="margin-top:16px">Resolution</h2><div style="white-space:pre-wrap">{{ t.resolution_note }}</div>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Conversation</h2>
+    {% for c in t.comments %}
+      <div class="comment {{ '' if c.public else 'internal' }}">
+        <div class="muted small">{{ c.author or 'System' }} · {{ c.created_at|dt }}{% if not c.public %} · internal note{% endif %}</div>{{ c.body }}</div>
+    {% else %}<p class="muted">No comments yet.</p>{% endfor %}
+    {% if t.status not in wf.FINAL_STATUSES %}
+    <form method="post" action="/tickets/{{ t.ref }}/comments">
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      <textarea name="body" required placeholder="Your message"></textarea>
+      {% if staff %}<label class="small" style="font-weight:400"><input type="checkbox" name="public" value="true" checked> visible to the requester (otherwise: internal note)</label>
+      {% else %}<input type="hidden" name="public" value="true">{% endif %}
+      <p><button>Send</button></p>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Attachments</h2>
+    {% for a in t.attachments %}
+      <div><a href="/tickets/{{ t.ref }}/attachments/{{ a.id }}">{{ a.filename }}</a> <span class="muted small">{{ (a.size_bytes / 1024)|round(1) }} KB · {{ a.uploaded_by }} · {{ a.created_at|dt }}</span></div>
+    {% else %}<p class="muted">None.</p>{% endfor %}
+    {% if attachments_enabled and t.status not in wf.FINAL_STATUSES %}
+    <form method="post" action="/tickets/{{ t.ref }}/attachments" enctype="multipart/form-data" style="margin-top:10px">
+      <input type="hidden" name="csrf" value="{{ csrf() }}"><input type="file" name="file" required> <button>Attach</button>
+    </form>{% endif %}
+  </section>
+
+  {% if staff %}
+  <section class="card">
+    <h2>History (audit)</h2>
+    <table>
+      {% for e in t.events %}<tr><td class="small muted">{{ e.created_at|dt }}</td><td class="small">{{ e.actor or 'SLA engine' }}</td><td class="small"><b>{{ e.type }}</b> {{ e.data|tojson }}</td></tr>{% endfor %}
+    </table>
+    <h2 style="margin-top:16px">Notifications sent</h2>
+    <table>
+      {% for n in t.notifications %}<tr><td class="small muted">{{ n.sent_at|dt }}</td><td class="small">{{ n.kind }}</td><td class="small">{{ n.recipients|join(', ') }}</td><td class="small muted">{{ n.channel }}</td></tr>
+      {% else %}<tr><td class="muted small">None (or not yet processed by the notifier).</td></tr>{% endfor %}
+    </table>
+  </section>
+  {% endif %}
+</div>
+
+<div>
+  <section class="card">
+    <h2>Details</h2>
+    <dl>
+      <dt>Status</dt><dd><span class="pill st">{{ wf.STATUS_LABELS[t.status] }}</span></dd>
+      <dt>Requester</dt><dd>{{ t.requester_name }}</dd>
+      <dt>Category</dt><dd>{{ t.category }}</dd>
+      <dt>Group</dt><dd>{{ t.group_name }}</dd>
+      <dt>Assigned to</dt><dd>{{ t.assignee_name or 'nobody' }}</dd>
+      <dt>Impact</dt><dd>{{ wf.IMPACTS[t.impact] }}</dd>
+      <dt>Urgency</dt><dd>{{ wf.URGENCIES[t.urgency] }}</dd>
+      <dt>Opened</dt><dd>{{ t.created_at|dt }}</dd>
+      {% if t.reopen_count %}<dt>Reopened</dt><dd>{{ t.reopen_count }}</dd>{% endif %}
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>SLA ({{ '24/7 calendar' if t.sla.calendar == '24x7' else 'business hours' }})</h2>
+    {% for target, label in (('response', 'Response'), ('resolution', 'Resolution')) %}{% set s = t.sla[target] %}
+      <div style="margin-bottom:12px">
+        <b>{{ label }}</b> <span class="s-{{ s.state }}">{{ {'ok':'on time','at_risk':'at risk','breached':'breached','critical':'breached, escalated','met':'met','paused':'paused (waiting on requester)','cancelled':'—'}[s.state] }}</span>
+        {% if s.consumed_ratio is defined %}<div class="bar {{ s.state }}"><span style="width:{{ [[s.consumed_ratio * 100, 0]|max, 100]|min }}%"></span></div>{% endif %}
+        <div class="muted small">due {{ s.due|dt }}{% if s.remaining_seconds is defined %} · {{ s.remaining_seconds|duration }} left{% endif %}{% if s.done_at %} · done {{ s.done_at|dt }}{% endif %}</div>
+      </div>
+    {% endfor %}
+  </section>
+
+  {% if transitions %}
+  <section class="card">
+    <h2>Change status</h2>
+    <form method="post" action="/tickets/{{ t.ref }}/transition">
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      <select name="to" class="wide">{% for s in transitions %}<option value="{{ s }}">{{ wf.STATUS_LABELS[s] }}</option>{% endfor %}</select>
+      <label for="note" class="small">Note (required to resolve)</label>
+      <textarea id="note" name="note" style="min-height:60px"></textarea>
+      <p><button>Apply</button></p>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if staff and t.status in wf.OPEN_STATUSES %}
+  <section class="card">
+    <h2>Assign</h2>
+    <form method="post" action="/tickets/{{ t.ref }}/assign">
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      <select name="assignee" class="wide">{% for a in agents %}<option value="{{ a.username }}" {{ 'selected' if a.username == user.username }}>{{ a.display_name }}{% if a.group_name %} · {{ a.group_name }}{% endif %}</option>{% endfor %}</select>
+      <p><button>Assign</button></p>
+    </form>
+    <h2>Reclassify</h2>
+    <form method="post" action="/tickets/{{ t.ref }}/priority">
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      <select name="impact" class="wide">{% for k, v in wf.IMPACTS.items() %}<option value="{{ k }}" {{ 'selected' if k == t.impact }}>Impact: {{ v }}</option>{% endfor %}</select>
+      <select name="urgency" class="wide" style="margin-top:6px">{% for k, v in wf.URGENCIES.items() %}<option value="{{ k }}" {{ 'selected' if k == t.urgency }}>Urgency: {{ v }}</option>{% endfor %}</select>
+      <p><button class="ghost">Recalculate priority</button></p>
+    </form>
+  </section>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

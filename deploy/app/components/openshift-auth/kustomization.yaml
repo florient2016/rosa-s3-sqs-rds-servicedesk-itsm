@@ -1,0 +1,24 @@
+# Real login for uat and prod: an oauth-proxy sidecar in front of the web
+# front. The users sign in with OpenShift (and therefore with the identity
+# provider of the cluster: company SSO, LDAP, GitHub...); the proxy passes
+# X-Forwarded-User / X-Forwarded-Email to the application (AUTH_MODE=openshift).
+# Included by the overlay when AUTH_MODE=openshift in config/<env>.env.
+#
+# The router reaches the proxy only (port 4180, NetworkPolicy). The application
+# port 8080 stays reachable from the namespace and from Prometheus, which is
+# why X-Forwarded-User is trusted: nobody outside can send it.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: web-sidecar.yaml
+  - target: { kind: Service, name: servicedesk-web }
+    patch: |-
+      - { op: replace, path: /spec/ports/0/targetPort, value: oauth-proxy }
+  - target: { kind: NetworkPolicy, name: allow-from-router }
+    patch: |-
+      - { op: replace, path: /spec/ingress/0/ports/0/port, value: 4180 }
+  - target: { kind: ServiceAccount, name: servicedesk-web }
+    patch: |-
+      - op: add
+        path: /metadata/annotations/serviceaccounts.openshift.io~1oauth-redirectreference.primary
+        value: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"servicedesk"}}'

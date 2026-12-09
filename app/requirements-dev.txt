@@ -1,0 +1,5 @@
+# Unit tests run by the CI pipeline (no AWS needed). tests/test_flow.py also
+# runs when TEST_DATABASE_URL points to a PostgreSQL (scripts/lint.sh starts one if it can).
+-r requirements.txt
+pytest==8.3.4
+ruff==0.8.4

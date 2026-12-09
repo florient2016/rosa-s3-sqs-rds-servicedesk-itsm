@@ -1,0 +1,31 @@
+# servicedesk: one image, four roles (the command is chosen by each Deployment / Job).
+#   web front  : gunicorn app:app              (default command)
+#   SLA engine : python engine.py
+#   notifier   : python notifier.py
+#   migrations : python migrations.py          (Argo CD Sync hook Job)
+#
+# Red Hat Universal Base Image: free to redistribute, maintained with security
+# fixes, made for OpenShift (runs with any random UID of group 0).
+# No extra system package (such as LibreOffice) is needed: this application only needs Python.
+FROM registry.access.redhat.com/ubi9/python-312:latest
+
+ARG APP_VERSION=dev
+LABEL org.opencontainers.image.title="servicedesk" \
+      org.opencontainers.image.description="ITSM service desk: tickets, SLA, escalations, notifications (production-style ROSA deployment)" \
+      org.opencontainers.image.version="${APP_VERSION}"
+
+USER 0
+# Security fixes of the base image: the CI pipeline fails the build on CRITICAL findings.
+RUN dnf -y update --setopt=install_weak_deps=0 && dnf clean all && rm -rf /var/cache/dnf
+USER 1001
+
+WORKDIR /opt/app-root/src
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY *.py ./
+COPY templates/ templates/
+
+ENV PYTHONUNBUFFERED=1 APP_VERSION=${APP_VERSION}
+EXPOSE 8080 9090
+# One process with threads keeps the Prometheus counters in a single registry.
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "30", "--graceful-timeout", "25", "--access-logfile", "-", "app:app"]

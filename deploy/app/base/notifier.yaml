@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicedesk-notifier
+  labels:
+    app: servicedesk
+    component: notifier
+spec:
+  # No "replicas": KEDA decides from the length of the SQS queue (0 to N notifiers).
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: servicedesk
+      component: notifier
+  template:
+    metadata:
+      labels:
+        app: servicedesk
+        component: notifier
+    spec:
+      serviceAccountName: servicedesk-notifier
+      # SIGTERM: the current batch (10 e-mails at most) is finished, then exit.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: servicedesk, component: notifier }
+      containers:
+        - name: notifier
+          image: servicedesk
+          imagePullPolicy: IfNotPresent
+          command: ["python", "notifier.py"]
+          ports:
+            - name: metrics
+              containerPort: 9090
+          envFrom:
+            - configMapRef:
+                name: servicedesk
+          env:
+            - name: COMPONENT
+              value: notifier
+            - name: HEARTBEAT_FILE
+              value: /tmp/notifier-heartbeat
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/notifier-heartbeat') > 180)"
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicedesk-notifier
+  labels:
+    app: servicedesk
+    component: notifier
+spec:
+  clusterIP: None
+  selector:
+    app: servicedesk
+    component: notifier
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics

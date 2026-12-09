@@ -1,0 +1,111 @@
+# Alerts evaluated by the user workload monitoring of OpenShift.
+# They appear in the console (Observe > Alerting) of each environment.
+# Two families: the PLATFORM (is the service desk running?) and the BUSINESS
+# (are the commitments made to the users kept?). docs/runbook.md says what
+# to do for each of them.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: servicedesk-alerts
+spec:
+  groups:
+    - name: servicedesk.availability
+      rules:
+        - alert: ServiceDeskWebDown
+          expr: sum(up{job="servicedesk-web"}) == 0 or absent(up{job="servicedesk-web"})
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: No web pod answers in {{ $labels.namespace }}
+            description: Nobody can open or follow a ticket.
+            runbook: docs/runbook.md#servicedeskwebdown
+        - alert: ServiceDeskWebNotRedundant
+          expr: sum(up{job="servicedesk-web"}) < 2
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Only {{ $value }} web pod(s) running
+            description: The loss of one node or one zone would stop the service (expected at least 2 outside dev).
+            runbook: docs/runbook.md#servicedeskwebnotredundant
+        - alert: ServiceDeskDependencyDown
+          expr: min by (namespace, dependency) (itsm_dependency_up) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.dependency }} does not answer"
+            description: The web front cannot reach {{ $labels.dependency }} for 5 minutes.
+            runbook: docs/runbook.md#servicedeskdependencydown
+        - alert: ServiceDeskSlaEngineStopped
+          expr: |
+            time() - max(itsm_engine_last_cycle_timestamp_seconds) > 300
+              or absent(itsm_engine_last_cycle_timestamp_seconds)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No complete SLA engine cycle for more than 5 minutes
+            description: "Deadlines are no longer watched: no warning, no escalation, no notification sent."
+            runbook: docs/runbook.md#servicedeskslaenginestopped
+    - name: servicedesk.notifications
+      rules:
+        - alert: ServiceDeskOutboxBacklog
+          expr: max(itsm_outbox_oldest_age_seconds) > 600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Notifications wait for more than 10 minutes in the outbox
+            description: The SLA engine cannot publish to SQS (rights, SQS outage, engine stopped).
+            runbook: docs/runbook.md#servicedeskoutboxbacklog
+        - alert: ServiceDeskQueueBacklog
+          expr: max(itsm_queue_messages{queue="main", state="visible"}) > 200
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} e-mails waiting in the queue"
+            description: The notifiers do not keep up. Check that KEDA scales them and that SES does not throttle.
+            runbook: docs/runbook.md#servicedeskqueuebacklog
+        - alert: ServiceDeskDeadLetters
+          expr: max(itsm_queue_messages{queue="dlq", state="visible"}) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} notification(s) in the dead letter queue"
+            description: E-mails failed 5 times in a row (SES identity, sandbox, RDS outage).
+            runbook: docs/runbook.md#servicedeskdeadletters
+    - name: servicedesk.sla
+      rules:
+        - alert: ServiceDeskP1Breached
+          expr: sum(max by (target) (itsm_sla_breached_open{priority="P1"})) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $value }} critical incident(s) (P1) past their deadline"
+            description: A P1 is late. The managers have been notified by e-mail; the major incident process starts.
+            runbook: docs/runbook.md#servicedeskp1breached
+        - alert: ServiceDeskSlaAtRisk
+          expr: sum(max by (target, priority) (itsm_sla_at_risk)) > 10
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} tickets will soon miss their SLA"
+            description: The team is overloaded. Re-assign, call reinforcements, or warn the users.
+            runbook: docs/runbook.md#servicedeskslaatrisk
+        - alert: ServiceDeskSlaComplianceLow
+          expr: |
+            min by (target) (itsm_sla_compliance_ratio) < 0.9
+              and min by (target) (itsm_sla_measured_tickets) >= 20
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Only {{ $value | humanizePercentage }} of the tickets met the {{ $labels.target }} target (30 days)"
+            description: The contractual objective (90 %) is not met. Review the staffing and the SLA policies.
+            runbook: docs/runbook.md#servicedeskslacompliancelow

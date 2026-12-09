@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Tickets{% endblock %}
+{% block content %}
+<h1>Tickets</h1>
+<div class="kpis">
+  <div class="kpi"><span class="muted">Open (list)</span><b>{{ counters.open }}</b></div>
+  <div class="kpi"><span class="muted">SLA at risk</span><b class="s-at_risk">{{ counters.at_risk }}</b></div>
+  <div class="kpi"><span class="muted">SLA breached</span><b class="s-breached">{{ counters.breached }}</b></div>
+</div>
+<form class="filters" method="get">
+  <select name="status">
+    <option value="open" {{ 'selected' if f.status == 'open' }}>Open</option>
+    <option value="all" {{ 'selected' if f.status == 'all' }}>All</option>
+    {% for k, v in wf.STATUS_LABELS.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}
+  </select>
+  <select name="priority">
+    <option value="">All priorities</option>
+    {% for p, l in wf.PRIORITY_LABELS.items() %}<option value="{{ p }}" {{ 'selected' if f.priority == p }}>{{ p }} {{ l }}</option>{% endfor %}
+  </select>
+  {% if wf.is_staff(user.role) %}
+  <select name="scope">
+    <option value="">All groups</option>
+    <option value="mine" {{ 'selected' if f.scope == 'mine' }}>Assigned to me</option>
+    <option value="group" {{ 'selected' if f.scope == 'group' }}>My group</option>
+    <option value="unassigned" {{ 'selected' if f.scope == 'unassigned' }}>Unassigned</option>
+    <option value="breached" {{ 'selected' if f.scope == 'breached' }}>SLA breached</option>
+  </select>
+  {% endif %}
+  <input type="text" name="q" value="{{ f.q }}" placeholder="INC-000012 or a word of the title" style="width:auto">
+  <button>Filter</button>
+</form>
+<div class="card">
+<table>
+  <tr><th>Ref.</th><th>Prio.</th><th>Title</th><th>Status</th><th>Group / assignee</th><th>Response</th><th>Resolution</th></tr>
+  {% for t in tickets %}
+  <tr>
+    <td><a href="/tickets/{{ t.ref }}">{{ t.ref }}</a></td>
+    <td><span class="pill {{ t.priority }}">{{ t.priority }}</span></td>
+    <td>{{ t.title }}<div class="muted small">{{ t.requester_name }} · {{ t.created_at|dt }}</div></td>
+    <td><span class="pill st">{{ wf.STATUS_LABELS[t.status] }}</span></td>
+    <td>{{ t.group_name }}<div class="muted small">{{ t.assignee_name or 'unassigned' }}</div></td>
+    {% for target in ('response', 'resolution') %}{% set s = t.sla[target] %}
+    <td><span class="s-{{ s.state }}">{{ {'ok':'on time','at_risk':'at risk','breached':'breached','critical':'breached (escalated)','met':'met','paused':'paused','cancelled':'—'}[s.state] }}</span>
+      <div class="muted small">{% if s.remaining_seconds is defined %}{{ s.remaining_seconds|duration }}{% else %}{{ s.due|dt }}{% endif %}</div></td>
+    {% endfor %}
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">No tickets.</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}
