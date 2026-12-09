@@ -18,7 +18,7 @@ configMapGenerator:
 images:
   - name: servicedesk
     newName: 381492204241.dkr.ecr.us-east-1.amazonaws.com/dev/servicedesk
-    newTag: "none" # ci:image-tag
+    newTag: "git-a01ce38" # ci:image-tag
   - name: oauth-proxy
     newName: registry.redhat.io/openshift4/ose-oauth-proxy-rhel9
     newTag: "v4.17"
