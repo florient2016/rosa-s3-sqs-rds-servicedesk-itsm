@@ -40,6 +40,7 @@ spec:
     - name: unit-tests
       runAfter: [fetch-source]
       taskRef:
+        kind: Task
         name: unit-tests
       workspaces:
         - { name: source, workspace: shared, subPath: source }
@@ -47,6 +48,7 @@ spec:
     - name: ecr-prepare
       runAfter: [unit-tests]
       taskRef:
+        kind: Task
         name: ecr-prepare
       params:
         - { name: repository-url, value: $(params.image-repository) }
@@ -79,6 +81,7 @@ spec:
     - name: scan-gate
       runAfter: [build-push]
       taskRef:
+        kind: Task
         name: ecr-scan-gate
       params:
         - { name: repository-url, value: $(params.image-repository) }
@@ -88,6 +91,7 @@ spec:
     - name: update-gitops
       runAfter: [scan-gate]
       taskRef:
+        kind: Task
         name: update-gitops
       params:
         - { name: git-url, value: $(params.git-url) }
