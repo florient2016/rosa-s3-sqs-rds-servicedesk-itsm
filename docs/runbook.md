@@ -38,7 +38,11 @@ no manifest.
      dev: `oc -n dev-cicd get pipelinerun`, then `./scripts/40-gitops.sh dev` (it starts or waits for the first build,
      then stops the stuck sync and deploys the new tag). uat/prod: `./scripts/60-promote.sh`, then `./scripts/40-gitops.sh <env>`.
      By hand: once the tag is in Git, `oc -n openshift-gitops patch application <env>-app --type merge -p '{"status":{"operationState":{"phase":"Terminating"}}}'`,
+<<<<<<< HEAD
      `oc -n <env>-app delete job servicedesk-db-migrate`, then `./scripts/65-sync.sh <env> app`.
+=======
+     `oc -n <env>-app patch job servicedesk-db-migrate --type merge -p '{"metadata":{"finalizers":null}}'` (finalizer of the Argo CD hook), `oc -n <env>-app delete job servicedesk-db-migrate`, then `./scripts/65-sync.sh <env> app`.
+>>>>>>> 3ded902 (ROSA in production: an ITSM platform with SLAs, escalations and notifications)
    - Pods never created after a sync: the **migration Job** failed and Argo CD stopped before the Deployments
      (`oc -n <env>-app logs job/servicedesk-db-migrate`). The old version keeps running: that is on purpose.
    - `Pending`: no more room on the nodes (`oc describe pod`, Events section).

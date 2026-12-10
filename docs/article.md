@@ -559,6 +559,20 @@ never type an ID by hand.
 | `20-cd` | ECR `<env>/servicedesk`, IAM roles for the pods, Grafana and the pipeline |
 | `30-edge` | Route 53 record + cert-manager IAM role |
 
+Once `20-infra.sh dev` and `30-cd.sh dev` have run, the AWS console shows the resources of the environment, all named `dev-…`:
+
+![RDS console: instance dev-infra-postgres, PostgreSQL, db.t4g.micro, Available](images/rds-postgres.png)
+*The dev database: a single-AZ db.t4g.micro instance, enough for dev (Multi-AZ in uat and prod).*
+
+![S3 console: buckets dev-infra-appdata and dev-tfstate](images/s3-buckets.png)
+*Two buckets per environment: the attachments (dev-infra-appdata-…) and the Terraform state (dev-tfstate-…).*
+
+![SQS console: queues dev-infra-notifications and dev-infra-notifications-dlq](images/sqs-queues.png)
+*The notification queue and its dead-letter queue, both encrypted with SSE-SQS.*
+
+![EC2 console: three ROSA worker nodes m5.xlarge and the dev-infra-bastion t3.micro](images/ec2-workers-bastion.png)
+*The three ROSA worker nodes and the small SSM bastion of dev (no public IP, no SSH key).*
+
 **`10-infra`**
 - **RDS PostgreSQL 16**, encrypted, `rds.force_ssl = 1`, in two dedicated subnets whose route table only holds the VPC
   local route. `manage_master_user_password = true` lets **RDS generate the password** and keep it in **Secrets Manager**:
@@ -611,6 +625,9 @@ The web tier has **no SQS permission at all**: thanks to the outbox, it only wri
 `dev-app`…) only depend on the environment: if something else on the same cluster and account already uses them, remove it
 first or use another cluster or account.
 
+![oc get nodes: three worker nodes Ready](images/oc-get-nodes.png)
+*The cluster used for this article: ROSA HCP with three worker nodes.*
+
 **0. The repository.** Argo CD reads Git and CI writes the image tags to it: you need your own repository
 and a fine-grained GitHub token with "Contents: read and write" on it.
 
@@ -632,6 +649,9 @@ In `uat.env` and `prod.env`: `ITSM_AGENTS` and `ITSM_MANAGERS` with real OpenShi
 
 **2. The shared operators** (once per cluster): `./scripts/05-platform.sh dev` installs OpenShift GitOps (Argo CD),
 OpenShift Pipelines (Tekton), the Custom Metrics Autoscaler (KEDA) and cert-manager from the `platform/` folder.
+
+![Installed Operators: Custom Metrics Autoscaler, Grafana Operator, OpenShift GitOps, OpenShift Pipelines](images/installed-operators.png)
+*Installed Operators seen from dev-monitoring: the shared operators, plus the Grafana operator that Argo CD installs in the namespace.*
 
 **3. The dev environment.**
 
@@ -660,6 +680,21 @@ Then add the GitHub webhook it prints, so that every following push is built. In
 The Applications are compared with `ServerSideDiff=true`: the fields that the Tekton and OpenShift admission webhooks
 add by default (`kind: Task` in a `taskRef`, for example) do not show up as a permanent *OutOfSync*. Right after the
 first sync, `dev-monitoring` may be *Degraded* for a few minutes: that is OLM installing the Grafana operator.
+<<<<<<< HEAD
+=======
+
+![Pods of dev-cicd: EventListener running, fetch-source, ecr-prepare and build-push completed](images/pipeline-pods-dev-cicd.png)
+*The first pipeline run in dev-cicd: one pod per task (fetch-source, ecr-prepare, build-push…), next to the EventListener that receives the GitHub webhook.*
+
+![ECR repository dev/servicedesk with images git-e4bf807 and git-a01ce38](images/ecr-images.png)
+*Each build pushes an immutable tag git-<commit> to ECR dev/servicedesk; the pipeline then writes it in the dev overlay.*
+
+![Argo CD: dev-app, dev-cicd and dev-monitoring Healthy and Synced](images/argocd-applications.png)
+*Once the overlay has a real tag: the three Applications of dev are Synced and Healthy.*
+
+![OpenShift topology of dev-app: web, engine, notifier Deployments and the migrate Job](images/topology-dev-app.png)
+*Topology of dev-app: the web front, the SLA engine, the notifier (scaled by KEDA) and the migration Job run by the Argo CD hook.*
+>>>>>>> 3ded902 (ROSA in production: an ITSM platform with SLAs, escalations and notifications)
 
 **4. End-to-end verification.**
 
@@ -679,6 +714,9 @@ port-forward to a web pod and presents itself with the headers the proxy would s
 ```
 
 and prints the ticket's audit log, the state of the SQS queues, KEDA and the alerts.
+
+![Service Desk ticket list in dev showing INC-000001 End-to-end test dev, P3, assigned, SLA met](images/app-tickets.png)
+*The ticket created by 50-verify.sh, seen as an agent: response SLA met, resolution on time. The footer shows the pod and the deployed version (git-e4bf807).*
 
 **5. uat then prod.** Nothing is rebuilt: the tested image is **promoted** (copied from one ECR repository to the next with
 skopeo, and its tag written to the next overlay in Git). Promotion to prod goes through a pull request.
@@ -820,12 +858,18 @@ The application also ran locally (web + engine on PostgreSQL) and was used throu
 demo sign-in, CSRF token (a form without a token is rejected), permissions (a requester can neither resolve nor read
 someone else's ticket), SLA pause and resume, notifications delivered and visible on the ticket.
 
-What **has not** been run for this article: real creation on AWS and ROSA, the image build,
-the pipeline, the migration hook in Argo CD, the oauth-proxy, SES, KEDA and the RDS failover. Start with `dev`,
-and report what breaks.
+The **dev environment** was then deployed for real on a ROSA HCP cluster (three `m5.xlarge` workers, us-east-1) with the
+scripts of section 12: Terraform stacks, first pipeline run (tests, buildah build, ECR scan, tag in Git), Argo CD sync with the
+migration hook, KEDA, and `50-verify.sh dev` green from ticket creation to closure. The screenshots of this article come
+from that deployment.
+
+What **has not** been run yet: uat and prod (oauth-proxy, custom domain with Let's Encrypt, promotion through a pull request),
+SES in `ses` mode and the RDS Multi-AZ failover.
 
 To tear down, one environment at a time: `./scripts/99-destroy.sh <env>` deletes the Argo CD applications (and everything they
-deployed), the namespaces, then the Terraform stacks of that environment only; in prod it lifts the database protection and keeps a
+deployed, a sync stuck on the migration hook included), the namespaces, then the Terraform stacks of that environment only
+(ECR images, RDS, S3, SQS, IAM roles), `--purge-state` also removes the Terraform state bucket, and the rendered overlays of the
+environment are removed from Git so that the next deployment starts clean; in prod it lifts the database protection and keeps a
 final snapshot. `./scripts/check-leftovers.sh <env>` then lists what really still exists. The shared operators and the ROSA
 cluster are not touched.
 
